@@ -8,8 +8,8 @@ scope: >
   system.
 reference: >
   Link a term from any document with
-  `[concept](okf/GLOSSARY.md#concept)` (or a path-relative form). Ground a
-  load-bearing term once on first use, then keep the name stable. Do not
+  `[concept](okf/GLOSSARY.md#concept)` (or a path-relative form). Define a
+  term once, at its first use, then keep the name stable. Do not
   redefine a term locally; fix it here.
 sibling: vault-ld/GLOSSARY.md (the other system in this repo; different domain vocabulary)
 ---
@@ -27,13 +27,13 @@ word carries several ideas.
 
 ### concept
 A single unit of knowledge — one markdown document in a [bundle](#bundle).
-**Not this:** not the *file* on disk (that is its materialized face) and not
+**Not this:** not the *file* on disk (that is its form in the bundle) and not
 its *path* (that is a property of it). A concept survives a rename; the file
 and path do not.
 
 ### `_id`
-A concept's stable identity. Minted once, from the creating [op](#op)'s
-[tag](#tag); opaque; never derived from path or content. Unique per
+A concept's stable identity. Minted once, from the creating [op](#op--operation)'s
+[tag](#tag-opid); opaque; never derived from path or content. Unique per
 [vault](#vault). Survives deletion (a tombstone keeps it). The CouchDB `_id`
 homage.
 **Not this:** not the path, not a content hash, not the `tag` it was minted
@@ -53,7 +53,7 @@ NFC-normalized text, in a fixed byte construction.
 the `_id` names the concept across all versions.
 
 ### tag (opId)
-The identifier of one [op](#op): `writerKey ‖ seq`. Serves as the OR-set
+The identifier of one [op](#op--operation): `writerKey ‖ seq`. Serves as the OR-set
 observation token and the audit handle. Derived by [apply](#apply) from the
 node, never trusted from the op payload.
 **Not this:** not the `_id`. An `_id` is minted *from* a concept's creating tag,
@@ -62,32 +62,48 @@ differ (the squat-fallback mint gives a genuine concept an `_id` that is not
 its creating op's tag).
 
 ### seq
-A [writer](#writer)'s own monotonic index for an op within that writer's core.
-One half of a [tag](#tag).
+The position of an op's node in its [writer](#writer)'s core,
+`node.length - 1`. Unforgeable and the same on every peer. A writer's seqs
+increase, and can have gaps (SPEC §3). One half of a [tag](#tag-opid).
 **Not this:** not the global order across all writers; not the view-kept
-[seen-count](#ordinal--seen-count).
+[`seen/` entry](#ordinal--seen).
 
-### ordinal / seen-count
-A view-maintained per-writer count under `seen/<writerKey>`, incremented for
-every node from that writer regardless of disposition. The deterministic
-fallback used to key hold and rejection families when [autobee](#autobee)
-exposes no per-node sequence. Separate usage: **`ord`** in `c/<id>/path` is the
-*global* apply ordinal at which a path was set.
-**Not this:** not [seq](#seq) (seq is per-writer and payload-derived; the
-seen-count is view-derived). Not a wall clock.
+### ordinal / `seen/`
+`seen/<writerKey>` holds the last folded position of that writer plus one,
+written for every node from that writer regardless of disposition. The
+store builds an op's clock from it: the entry for another writer is that
+writer's last folded position. Separate usage: **`ord`** in
+`c/<id>/path` is the *global* apply ordinal at which a path was set.
+**Not this:** not [seq](#seq) (seq is the position of one node; `seen/` is
+view state that apply writes as it folds). Not a wall clock.
 
 ### writer
 An append-authorized participant — a human or an agent — identified by a public
-key, owning one input core.
+key, owning one input core. An [indexer](#indexer)'s `AddWriter` admits it
+(`gov/writer/<key>`); until then none of its ops takes effect.
 **Not this:** not the *author* of prose. Not merely "the key" or "the core";
-those belong to the writer. Not an [indexer](#indexer) unless granted.
+those belong to the writer. Not an [indexer](#indexer) unless granted. Not
+merely an autobee writer: autobee also adds a key that a rejected
+`AddWriter` names, or that a member's forged approval names. A writable
+store (`db.writable`) is that substrate admission, not this.
+
+### member
+A [writer](#writer) with a `gov/writer` record. Only [apply](#apply) writes
+that record: for the genesis key, and for each key that an accepted
+`AddWriter` of an [indexer](#indexer) names. Every member is an autobee
+writer.
+**Not this:** not an autobee writer, which is a key that
+[autobee](#autobee) added. A member can make any key an autobee writer, so
+an autobee writer is not always a member.
 
 ### indexer
 A [writer](#writer) with governance authority: it may emit `AddWriter`,
 `RemoveWriter`, `SetWriterPolicy`. Recorded `indexer: true` in
 `gov/writer/<key>`.
 **Not this:** not every writer. A non-indexer agent writes concepts but cannot
-admit or revoke writers.
+admit or revoke writers. Not autobee's `isIndexer`, which is always false in
+this store (every writer stands at weight 0); `Bundle.isIndexer` reads
+`gov/`.
 
 ### path
 A concept's location: a flat, absolute, [bundle](#bundle)-relative string, held
@@ -106,22 +122,23 @@ truth is the totally-ordered log of these.
 The deterministic, pure function folding the linearized op stream into the
 [view](#view). No wall clock, no randomness, no peer-local reads (invariant
 I1).
-**Not this:** not a face generator. Apply produces view state; materialize
-reads it.
+**Not this:** not the step that writes the bundle. Apply produces view
+state; materialize reads it.
 
 ### view
 The keyspace-structured key/value state [apply](#apply) produces and peers
-converge on. The queryable face.
+converge on. A caller can query it.
 **Not this:** not the on-disk [bundle](#bundle) (a projection of the view). Not
 authoritative — the op log is.
 
 ---
 
-## Faces and the flag namespace
+## The bundle and the flag namespace
 
 ### bundle
 A directory tree of markdown files with YAML frontmatter — the OKF unit of
-distribution and the on-disk materialized face.
+distribution, and what [materialize](#materialize) writes to disk. The code
+and the CLI say `face` and `<face-dir>` for the same thing.
 **Not this:** not the [vault](#vault) (the vault is the multi-writer store; the
 bundle is its projection). Not the source of truth.
 
@@ -135,11 +152,12 @@ back into a vault.
 Project the [view](#view) to an on-disk OKF [bundle](#bundle) — one markdown
 file per live concept, plus derived `index.md` and `log.md`. Byte-deterministic
 for a converged view (invariant I9).
-**Not this:** not authoritative output — it is a regenerable face. Materialize
-must never delete a human-authored file it did not itself produce.
+**Not this:** not authoritative output. Materialize can write the bundle
+again from the view. Materialize must never delete a human-authored file it
+did not itself produce.
 
 ### ingest
-Re-enter human on-disk edits as the minimal set of [ops](#op). A changed field
+Re-enter human on-disk edits as the minimal set of [ops](#op--operation). A changed field
 becomes one `SetField`; a moved file becomes one `SetPath`; never a whole-file
 op.
 **Not this:** not a bulk import — it diffs against view state and emits the
@@ -158,21 +176,26 @@ Cunningham's sense. Sorted by referrer count. Queryable work for writers.
 **Not this:** not a flag. An unwritten concept is legitimate, healthy state,
 never an error.
 
-### generation / compact
-Operator-only byte reclamation: materialize the live bundle, optionally delete
-files on disk, init a fresh vault, ingest with `_id` adoption, record the
-predecessor in the new vault's metadata. The CouchDB-compaction homage.
-**Not this:** not an op — no in-log operation reclaims bytes. Not lossless of
-history: old revisions and per-op attribution are shed by design.
+### generation / import
+A generation is one [vault](#vault), one key set and one log. An operator
+starts the next generation with two commands. `materialize` writes the live
+view to a [bundle](#bundle). `auto-okf import` then creates a new vault from
+that bundle in a new directory, with `_id` adoption. See SPEC §10 for the
+rules of import.
+**Not this:** not an op. No op in the log reclaims bytes. Not lossless of
+history: a generation drops the old revisions and the attribution of each
+op.
 
 ---
 
 ## Substrate and guarantees
 
 ### autobee
-The standalone multi-writer Hyperbee substrate the store is built on (hyperbee2
-+ hypercore 11 in the delivered version). Provides the apply/view pattern,
-replication, and optimistic writes.
+The standalone multi-writer Hyperbee substrate the store is built on:
+autobee@2.12.1, on hyperbee2 + hypercore 11. Provides the apply/view pattern,
+one core per writer, linearization, and replication. The store configures it
+so that a node reaches [apply](#apply) only from a writer that autobee has
+added, and every writer stands at weight 0.
 **Not this:** **not autobase.** Autobase is a forbidden dependency, import, and
 docs framing.
 
@@ -185,16 +208,7 @@ the log so it cannot be reached from inside it.
 ### invariant (I1–I11)
 A named correctness property the test suite maps to: I1 determinism, I2
 convergence, I3 rebuild equivalence, I4 no-silent-loss, I5 OR-set law, I6 LWW
-law, I7 flag/conflict lifecycle, I8 index coherence, I9 face determinism, I10
+law, I7 flag/conflict lifecycle, I8 index coherence, I9 bundle determinism, I10
 governance, I11 generation roundtrip.
 **Not this:** not a test — an invariant is the property; a test is evidence for
 it.
-
-### severity
-The weight of a defect. **Blocker:** an [invariant](#invariant-i1i11) is
-unachievable as specified, or a [view](#view) hash diverges under any seed.
-**Major:** a real defect or risk that does not by itself falsify an invariant
-(a data-preservation or scale concern — C1 is one). **Minor:** everything else.
-**Not this:** severity is about *invariant impact*, not how alarming the prose
-sounds. A data-loss bug outside the deterministic core is a major, not a
-blocker, when no hash diverges.
